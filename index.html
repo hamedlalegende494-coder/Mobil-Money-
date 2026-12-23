@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CESAM Boutique</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0a2a8a">
+<link rel="icon" href="icone-192.png">
+<link rel="apple-touch-icon" href="icone-192.png">
+<meta name="claude:search" content="Application de caisse pour un point Orange Money et Mobicash : soldes du matin et du soir, registre des dépôts et retraits avec lecture de pièce d’identité, ventes d’unités et suivi des crédits.">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef0f3;--card:#fff;--ink:#14213d;--mut:#5c6578;--line:#cfd4de;--acc:#ff7900;--ok:#137a48;--bad:#b3261e;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0);padding-bottom:env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#10151f;--card:#1a2130;--ink:#eef1f7;--mut:#a3adc0;--line:#353f55;--ok:#5fd39b;--bad:#ff8a80;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#10151f;--card:#1a2130;--ink:#eef1f7;--mut:#a3adc0;--line:#353f55;--ok:#5fd39b;--bad:#ff8a80;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 Archivo,system-ui,sans-serif}
+main{max-width:560px;margin:auto;padding:12px}
+h1{font-size:1.3rem;margin:4px 0 10px;font-weight:800}
+nav{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+nav button:first-child{grid-column:span 2}
+button,input,select{font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;background:var(--card);padding:10px;min-width:0}
+button{cursor:pointer;font-weight:600}
+button:disabled{opacity:.5}
+button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.go{background:var(--acc);border-color:var(--acc);color:#14213d;width:100%;margin-top:12px}
+.tabs{display:flex;gap:6px;margin:12px 0}.tabs button{flex:1}
+section{background:var(--card);border-top:4px solid var(--acc);padding:12px;border-radius:4px;margin-bottom:12px}
+label{display:block;font-size:.85rem;color:var(--mut);margin-top:8px}
+label input,label select{display:block;width:100%;color:var(--ink);margin-top:2px}
+.caisse{font-size:2rem;font-weight:800;font-variant-numeric:tabular-nums}
+.row{border-bottom:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}
+.row b{font-variant-numeric:tabular-nums}
+.row small{display:block;color:var(--mut)}
+.row button{padding:4px 10px;font-size:.8rem;margin-top:6px}
+.ok{color:var(--ok)}.bad{color:var(--bad)}
+.wrap{overflow-x:auto}table{border-collapse:collapse;font-size:.85rem;white-space:nowrap}th,td{border:1px solid var(--line);padding:6px 8px;text-align:left}td button{padding:4px 8px}
+.chk{display:flex;gap:8px;align-items:center;color:var(--ink);font-size:1rem}.chk input{width:22px;height:22px;margin:0}
+#msg{position:fixed;left:12px;right:12px;bottom:0;margin-bottom:calc(12px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--bg);padding:10px;border-radius:8px;display:none;text-align:center}
+</style>
+<script src="https://www.gstatic.com/firebasejs/13.4.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/13.4.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore-compat.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+</head>
+<body>
+<main>
+<h1>CESAM Boutique</h1>
+<nav id="nav"></nav>
+<div id="tabs" class="tabs"></div>
+<div id="view">Chargement…</div>
+<section><button onclick="deconnexion()">Se déconnecter</button><label>Importer une ancienne sauvegarde<input type="file" accept=".json" onchange="restore(this)"></label></section>
+</main>
+<div id="msg" role="status"></div>
+<script>
+(()=>{
+const CONFIG={apiKey:"AIzaSyAApJ9lkv7daK6dRGvYCuyDZjRVHTkj26E",authDomain:"mobil-money-28282.firebaseapp.com",projectId:"mobil-money-28282",storageBucket:"mobil-money-28282.firebasestorage.app",messagingSenderId:"491518824180",appId:"1:491518824180:web:c71a68ebb7bd4ac75018a1"};
+let fs,auth,entrer;const connecte=new Promise(ok=>entrer=ok);
+const enLigne=()=>{if(!navigator.onLine)throw new Error('hors ligne')};
+const url=b=>new Promise(ok=>{const f=new FileReader();f.onload=()=>ok(f.result);f.readAsDataURL(b)});
+const photos=()=>fs.collection('photos');
+const assets={upload:async b=>{enLigne();const d=photos().doc();await d.set({d:await url(b)});return{id:d.id}},delete:async id=>{enLigne();await photos().doc(id).delete()}};
+window.photoURL=async id=>(await photos().doc(id).get()).data()?.d;
+const col={orderBy:()=>col,limit:()=>col,onSnapshot:(f,err)=>fs.collection('ecritures').orderBy('ts','desc').limit(500).onSnapshot(f,err)};
+const db={collection:()=>col,doc:p=>{const r=fs.collection('ecritures').doc(p.split('/').pop());return{set:async v=>{enLigne();await r.set(v)},update:async v=>{enLigne();await r.update(v)},delete:async()=>{enLigne();await r.delete()}}}};
+const file=async({filename,data})=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data]));a.download=filename;a.click()};
+window.claude={use:async n=>{if(n==='db'){await connecte;return db}return{user:{id:async()=>'equipe'},downloads:{save:file},assets}[n]||null}};
+window.restore=async i=>{try{enLigne();const n=Object.entries(JSON.parse(await i.files[0].text()));if(!n.every(([,r])=>r&&typeof r.ts==='string'&&r.t))throw 0;
+ for(const[id,r]of n){const{photoData,...v}=r;if(photoData&&photoData.startsWith('data:image/')&&v.photo)await photos().doc(v.photo).set({d:photoData});await fs.collection('ecritures').doc(id).set(v)}
+ alert('Sauvegarde importée.')}catch(e){alert('Import impossible : vérifiez le fichier et la connexion.')}};
+window.deconnexion=async()=>{await auth.signOut();location.reload()};
+addEventListener('DOMContentLoaded',()=>{
+ const o=document.createElement('div');o.style.cssText='position:fixed;inset:0;z-index:20;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:20px';
+ o.innerHTML='<form style="width:100%;max-width:360px"><img src="icone-512.png" alt="CESAM Boutique" style="display:block;width:180px;margin:auto"><h1>Connexion</h1><label>Adresse e-mail<input name="m" type="email" required autocomplete="username"></label><label>Mot de passe<input name="p" type="password" required autocomplete="current-password"></label><button class="go">Se connecter</button><p role="alert" class="bad"></p></form>';
+ document.body.append(o);const msg=o.querySelector('p'),f=o.querySelector('form');
+ if(CONFIG.apiKey==='A_REMPLACER'){msg.textContent='Configuration Firebase manquante.';return}
+ if(!window.firebase){msg.textContent='Connectez-vous à Internet puis rouvrez l’application.';return}
+ firebase.initializeApp(CONFIG);auth=firebase.auth();fs=firebase.firestore();
+ auth.setPersistence(firebase.auth.Auth.Persistence.SESSION).catch(()=>{});
+ auth.onAuthStateChanged(u=>{if(u){o.remove();entrer()}});
+ f.onsubmit=async e=>{e.preventDefault();msg.textContent='';try{await auth.signInWithEmailAndPassword(f.m.value.trim(),f.p.value)}catch(x){msg.textContent='Connexion refusée. Vérifiez l’e-mail, le mot de passe et Internet.'}};
+});
+let wk;const worker=()=>wk||(wk=Tesseract.createWorker('fra',1,{logger:m=>window.onProg&&window.onProg(m)}).catch(e=>{wk=null;throw e}));
+if(window.Tesseract)worker().catch(()=>{});
+const lire=t=>{const g=r=>((t.match(r)||[])[1]||'').trim();
+const L=t.split('\n'),i=L.findIndex(l=>/(Pr\S{1,3}n|[eé]n[o0]ms)/i.test(l));
+const caps=l=>((l||'').match(/\b[A-Z][A-Z' -]{2,}/g)||[]).pop()?.trim()||'';
+const avant=L.slice(0,Math.max(i,0)).filter(l=>l.trim()).pop();
+const b=g(/B ?((?:\d ?){8})(?!\d)/).replace(/ /g,'');
+return{nom:g(/(?:^|\s)[A-Za-z]?[o0]m ?[^A-Za-z\s]? +([A-Z][A-Z' -]{2,})/m)||caps(avant),prenom:i<0?'':caps(L[i].replace(/^.*?[o0]ms/i,'')),ref:b&&'B'+b}};
+async function prepare(file,haut,bas,angle,g=0,dr=1){
+ const im=await createImageBitmap(file),w=g?1600:2000,sw=im.width*(dr-g),sh=im.height*(bas-haut),h=Math.round(w*sh/sw),c=document.createElement('canvas');c.width=w;c.height=h;
+ const x=c.getContext('2d');x.translate(w/2,h/2);x.rotate(angle*Math.PI/180);x.drawImage(im,im.width*g,im.height*haut,sw,sh,-w/2,-h/2,w,h);
+ const d=x.getImageData(0,0,w,h),p=d.data,hist=new Array(256).fill(0);
+ for(let k=0;k<p.length;k+=4){p[k]=Math.round(.3*p[k]+.59*p[k+1]+.11*p[k+2]);hist[p[k]]++}
+ const lim=q=>{let s=0,v=0;while(v<255&&(s+=hist[v])<q*w*h)v++;return v};const lo=lim(.01),hi=Math.max(lim(.99),lo+1);
+ for(let k=0;k<p.length;k+=4)p[k]=p[k+1]=p[k+2]=(p[k]-lo)*255/(hi-lo);
+ x.putImageData(d,0,0);return c}
+window.ocr=async file=>{const wk_=await worker(),r={nom:'',prenom:'',ref:''},E=[[.15,.5,0,.25,.85],[0,1,0],[.2,.62,0],[.18,.72,0],[.2,.62,-4],[.28,.75,0]];
+ for(let n=0;n<E.length;n++){window.pass=n;await wk_.setParameters({tessedit_pageseg_mode:E[n][3]?'6':'3'});const j=lire((await wk_.recognize(await prepare(file,...E[n]))).data.text);
+  for(const k in r)r[k]=r[k]||j[k];if(r.nom&&r.prenom&&r.ref)break}
+ return r};
+window.backup=async()=>{const d=load();for(const r of Object.values(d)){const b=r.photo&&await idb('readonly',s=>s.get(r.photo));if(b)r.photoData=await new Promise(ok=>{const f=new FileReader();f.onload=()=>ok(f.result);f.readAsDataURL(b)})}file({filename:'sauvegarde-caisse.json',data:JSON.stringify(d)})};
+window.restore=async i=>{try{const n=JSON.parse(await i.files[0].text());if(!Object.values(n).every(r=>r&&typeof r.ts==='string'&&r.t))throw 0;for(const r of Object.values(n)){if(r.photoData&&r.photoData.startsWith('data:image/')){const b=await(await fetch(r.photoData)).blob();await idb('readwrite',s=>s.put(b,r.photo))}delete r.photoData}save(d=>Object.assign(d,n));alert('Sauvegarde restaurée.')}catch(e){alert('Fichier de sauvegarde non valide.')}};
+})();
+</script>
+<script>
+const S={om:'Orange Money',mc:'Mobicash',uo:'Unité Orange',ut:'Unité Telecel',um:'Unité Telmob',umc:'Unité Mobicash',cr:'Crédits'};
+let svc='om',tab='solde',db,sample,dl,base,data=[],pic=null,assets,ready=false,limited=false;
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const fmt=n=>Number(n).toLocaleString('fr-FR',{maximumFractionDigits:2})+' F';
+const pad=n=>String(n).padStart(2,'0');
+const now=()=>{const d=new Date();return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`};
+const when=s=>esc(s).replace(/^(\d+)-(\d+)-(\d+)T?/,'$3/$2/$1 ');
+let tm;function say(t){const m=$('#msg');m.textContent=t;m.style.display='block';clearTimeout(tm);tm=setTimeout(()=>m.style.display='none',3500)}
+const fld=(n,l,t='text',x='')=>`<label>${l}<input name="${n}" type="${t}" ${x}></label>`;
+const money=(n,l,req='required')=>fld(n,l,'number',`inputmode="decimal" min="0" step="0.01" ${req}`);
+const kinds=()=>svc==='cr'?[]:(svc==='om'||svc==='mc')?[['solde','Solde'],['reg','Registre']]:[['solde','Solde'],['unit','Unités effectuées']];
+const mine=t=>data.filter(r=>r.t===t&&(t==='cr'||r.s===svc));
+
+function draw(){
+ pic=null;
+ $('#nav').innerHTML=Object.entries(S).map(([k,v])=>`<button data-s="${k}" class="${k===svc?'on':''}">${v}</button>`).join('');
+ $('#tabs').innerHTML=kinds().map(([k,v])=>`<button data-t="${k}" class="${k===tab?'on':''}">${v}</button>`).join('');
+ const t=svc==='cr'?'cr':tab;let f='';
+ if(t==='solde') f=fld('date','Date','date',`required value="${now().slice(0,10)}"`)+money('matin','Solde du matin')+money('soir','Solde du soir','')+`<label>Caisse (matin − soir)</label><div class="caisse" id="caisse">—</div>`;
+ else{
+  f=fld('dh','Date et heure','datetime-local',`required value="${now()}"`);
+  if(t==='reg') f+=`<label>Scanner la CNIB (la photo est conservée)<input type="file" id="scan" accept="image/*" capture="environment" ${sample||window.ocr?'':'disabled'}></label>`+fld('nom','Nom du client','text','required')+fld('prenom','Prénom du client','text','required')+fld('ref','Référence de la pièce','text','required')+fld('tel','Téléphone du client','tel','required')+`<label>Opération<select name="op" required><option value="">Choisir…</option><option>Dépôt</option><option>Retrait</option></select></label>`+money('somme','Somme déposée ou retirée')+money('tel_solde','Solde du téléphone');
+  if(t==='unit') f+=money('somme','Somme');
+  if(t==='cr') f+=fld('nom','Nom du client (facultatif)')+money('somme','Somme empruntée')+money('rendre','Somme à remettre au client (si possible)','')+`<label class="chk"><input type="checkbox" name="paye">Crédit remboursé</label>`;
+ }
+ $('#view').innerHTML=`<section><form id="f">${f}<button class="go" ${ready?'':'disabled'}>Enregistrer</button></form></section><section><div id="list"></div></section>`;
+ if(t==='solde')loadDay();
+ list();
+}
+function calc(){const f=$('#f'),a=f.matin.value,b=f.soir.value;$('#caisse').textContent=a!==''&&b!==''?fmt(a-b):'—'}
+function loadDay(){const f=$('#f'),r=mine('solde').find(x=>x.date===f.date.value);f.matin.value=r?r.matin:'';f.soir.value=r?(r.soir??''):'';calc()}
+function list(){
+ const t=svc==='cr'?'cr':tab,rows=mine(t),el=$('#list');if(!el)return;
+ let head='';
+ if(t==='cr') head=`<p>Reste à rembourser : <b>${fmt(rows.filter(r=>!r.paye).reduce((a,r)=>a+r.somme,0))}</b></p>`;
+ if(t==='unit') head=`<p>Total d’aujourd’hui : <b>${fmt(rows.filter(r=>r.dh.startsWith(now().slice(0,10))).reduce((a,r)=>a+r.somme,0))}</b></p>`;
+ if(limited) head+='<p><small>Seules les 500 dernières écritures sont affichées.</small></p>';
+ el.innerHTML=head+(rows.length?t==='reg'?table(rows):rows.map(r=>{
+  let h;
+  if(t==='solde') h=`<b>${when(r.date)} : caisse ${r.soir==null?'—':fmt(r.matin-r.soir)}</b><small>Matin ${fmt(r.matin)}, soir ${r.soir==null?'à saisir':fmt(r.soir)}</small>`;
+  else{h=`<b>${fmt(r.somme)}</b> ${esc(r.op||'')}<small>${when(r.dh)}</small>`;
+   if(t==='reg')h+=`${esc(r.nom)} ${esc(r.prenom)}<small>Pièce ${esc(r.ref)}, tél. ${esc(r.tel)}, solde téléphone ${fmt(r.tel_solde)}</small>`;
+   if(t==='cr')h+=`${esc(r.nom)}<small>À remettre : ${r.rendre==null?'—':fmt(r.rendre)}</small><label class="chk"><input type="checkbox" data-pay="${esc(r.id)}" ${r.paye?'checked':''}><span class="${r.paye?'ok':'bad'}">${r.paye?'Remboursé':'Non remboursé'}</span></label>`}
+  return `<div class="row">${h}<button data-del="${esc(r.id)}">Supprimer</button></div>`}).join(''):'<p>Aucune écriture. Remplissez le formulaire ci-dessus.</p>')+(rows.length&&dl?'<button class="go" id="pdf">Exporter en PDF</button>':'')+(rows.length&&dl?'<button class="go" id="exp">Exporter en CSV</button>':'');
+}
+const H=['Date et heure','Nom','Prénom','Référence','Téléphone','Opération','Somme','Solde tél.'];
+const line=r=>[r.dh.replace(/^(\d+)-(\d+)-(\d+)T/,'$3/$2/$1 '),r.nom,r.prenom,r.ref,r.tel,r.op,fmt(r.somme),fmt(r.tel_solde)];
+const table=rows=>`<div class="wrap"><table><tr>${H.map(x=>`<th>${x}</th>`).join('')}<th>Pièce</th><th></th></tr>${rows.map(r=>`<tr>${line(r).map(v=>`<td>${esc(v)}</td>`).join('')}<td>${r.photo?`<button data-pic="${esc(r.photo)}">Voir</button>`:'—'}</td><td><button data-del="${esc(r.id)}">Supprimer</button></td></tr>`).join('')}</table></div>`;
+async function pdf(){
+ if(!window.jspdf)return say('PDF indisponible : connectez-vous à Internet et rouvrez l’application.');
+ const t=svc==='cr'?'cr':tab,rows=mine(t),d=s=>String(s).split('T').join(' ').replace(/^(\d+)-(\d+)-(\d+)/,'$3/$2/$1'),m=v=>v==null?'-':fmt(v);
+ const [head,body]=t==='reg'?[H,rows.map(line)]:t==='solde'?[['Date','Matin','Soir','Caisse'],rows.map(r=>[d(r.date),m(r.matin),m(r.soir),r.soir==null?'-':fmt(r.matin-r.soir)])]:t==='unit'?[['Date et heure','Somme'],rows.map(r=>[d(r.dh),m(r.somme)])]:[['Date et heure','Client','Emprunté','À remettre','Remboursé'],rows.map(r=>[d(r.dh),r.nom,m(r.somme),m(r.rendre),r.paye?'Oui':'Non'])];
+ const clean=a=>a.map(v=>String(v??'').replace(/[\u202f\u00a0]/g,' '));
+ const doc=new jspdf.jsPDF({orientation:'landscape'});doc.text(S[svc]+(t==='reg'?' - Registre':''),14,14);
+ doc.autoTable({head:[head],body:body.map(clean),startY:20,styles:{fontSize:8}});
+ try{await dl.save({filename:svc+'-'+t+'.pdf',data:doc.output('blob')})}catch(x){say('Export annulé.')}
+}
+async function write(p){try{await p;return true}catch(e){say('Échec de l’enregistrement. Vérifiez la connexion et réessayez.');return false}}
+const ref=id=>db.doc(base+'/'+id);
+
+document.addEventListener('click',async e=>{
+ const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.s){svc=b.dataset.s;tab='solde';draw()}
+ else if(b.dataset.t){tab=b.dataset.t;draw()}
+ else if(b.dataset.pic){const u=await (window.photoURL?window.photoURL(b.dataset.pic):'/_blob/'+b.dataset.pic);if(!u)return say('Photo introuvable.');const o=document.createElement('div');o.style.cssText='position:fixed;inset:0;background:#000d;display:flex;align-items:center;justify-content:center;padding:12px;z-index:9';const i=new Image();i.src=u;i.alt='Pièce d’identité';i.style.cssText='max-width:100%;max-height:100%';o.append(i);o.onclick=()=>o.remove();document.body.append(o)}
+ else if(b.dataset.del){if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Toucher encore pour supprimer';return}const p=data.find(r=>r.id===b.dataset.del)?.photo;if(await write(ref(b.dataset.del).delete())&&p&&assets)assets.delete(p).catch(()=>say('La photo n’a pas pu être supprimée.'))}
+ else if(b.id==='pdf')pdf();
+ else if(b.id==='exp'){
+  const rows=mine(svc==='cr'?'cr':tab),keys=['date','dh','nom','prenom','ref','tel','op','somme','tel_solde','matin','soir','rendre','paye'].filter(k=>rows.some(r=>r[k]!=null));
+  const cell=v=>{v=typeof v==='number'?String(v).replace('.',','):String(v??'');if(/^[=+\-@]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"'};
+  try{await dl.save({filename:svc+'-'+(svc==='cr'?'credits':tab)+'.csv',data:'\ufeff'+[keys.join(';'),...rows.map(r=>keys.map(k=>cell(r[k])).join(';'))].join('\n')})}catch(x){say('Export annulé.')}
+ }
+});
+document.addEventListener('input',e=>{if(e.target.name==='matin'||e.target.name==='soir')calc()});
+document.addEventListener('change',async e=>{
+ const x=e.target;
+ if(x.name==='date')loadDay();
+ if(x.dataset.pay)write(ref(x.dataset.pay).update({paye:x.checked}));
+ if(x.id==='scan'&&x.files[0]){
+  const form=x.form;let tick,box,show=()=>{};say('Lecture de la pièce…');
+  try{
+   const img=await createImageBitmap(x.files[0]),k=Math.min(1,1100/Math.max(img.width,img.height)),c=document.createElement('canvas');
+   c.width=img.width*k;c.height=img.height*k;c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+   const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',.75));
+   pic=blob;
+   form.querySelector('#scanbox')?.remove();
+   box=document.createElement('div');box.id='scanbox';box.innerHTML='<img alt="Pièce scannée" style="width:100%;border-radius:8px;margin-top:8px"><progress max="100" style="width:100%"></progress><div role="status"></div>';
+   box.querySelector('img').src=URL.createObjectURL(blob);x.closest('label').after(box);
+   let pc=0;show=(n,t)=>{pc=Math.max(pc,Math.round(n));box.querySelector('progress').value=pc;box.querySelector('[role=status]').textContent=t||`Analyse en cours : ${pc} %${window.ocr?'':' (estimation)'}`};
+   show(5);window.pass=0;
+   if(window.ocr)window.onProg=m=>show(m.status==='recognizing text'?25+((window.pass||0)+m.progress)*12:5+(m.progress||0)*20);
+   else tick=setInterval(()=>show(pc+(95-pc)*.12),400);
+   const j=window.ocr?await window.ocr(x.files[0]):await sample.json('Lis cette pièce d’identité. Réponds uniquement en JSON {"nom":"","prenom":"","ref":""} (ref = numéro de la carte CNIB en bas à droite, commençant par B, et non le long numéro du haut). Laisse vide tout champ illisible ; n’invente rien.',{images:[blob],modelTier:'quick'});
+   for(const n of ['nom','prenom','ref'])if(j[n])form[n].value=j[n];
+   const got=['nom','prenom','ref'].map((n,i)=>`${['Nom','Prénom','Référence'][i]} : ${j[n]||'non lu'}`);
+   show(100,`Analyse terminée : 100 %. ${['nom','prenom','ref'].filter(n=>j[n]).length} champ(s) lu(s) sur 3. ${got.join(', ')}`);
+   say('Vérifiez les informations avant d’enregistrer.');
+  }catch(err){show(0,'Analyse échouée. Saisissez les informations à la main.');say('Lecture impossible. Saisissez les informations à la main.')}
+  finally{clearInterval(tick);window.onProg=null}
+ }
+});
+document.addEventListener('submit',async e=>{
+ e.preventDefault();const f=e.target,t=svc==='cr'?'cr':tab,r={t,s:svc};
+ for(const i of f.elements){if(!i.name)continue;r[i.name]=i.type==='checkbox'?i.checked:i.type==='number'?(i.value===''?null:+i.value):i.value.trim()}
+ r.ts=t==='solde'?r.date+'T00:00':r.dh;
+ const id=t==='solde'?`solde_${svc}_${r.date}`:t+'_'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+ const btn=f.querySelector('.go');btn.disabled=true;
+ if(t==='reg'&&pic){try{if(!assets)throw 0;r.photo=(await assets.upload(pic)).id}catch(x){btn.disabled=false;return say('La photo n’a pas pu être conservée. Réessayez.')}}
+ const ok=await write(ref(id).set(r));btn.disabled=false;
+ if(ok){say('Enregistré.');if(t!=='solde'&&f.isConnected)draw()}
+});
+(async()=>{
+ const fail=()=>{$('#view').textContent='Enregistrement indisponible. Accès impossible. Vérifiez Internet et les règles Firestore.'};
+ try{
+  const c=window.claude;const [d,u,s,l,a]=await Promise.all(['db','user','sample','downloads','assets'].map(n=>c.use(n)));
+  db=d;dl=l;assets=a;if(!db||!u)return fail();
+  if(s&&(await s.limits()).images)sample=s;
+  base='data/users/'+await u.id();
+  db.collection(base).orderBy('ts','desc').limit(500).onSnapshot(q=>{
+   data=q.docs.map(x=>({...x.data(),id:x.id}));limited=q.docs.length>=500;
+   if(!ready){if(q.metadata&&q.metadata.fromCache&&!data.length)return;ready=true;draw()}else list();
+  },fail);
+  draw();
+ }catch(x){fail()}
+})();
+</script>
+<div id="inst" hidden style="position:fixed;left:10px;right:10px;bottom:10px;z-index:30;background:#0a2a8a;color:#fff;border-radius:12px;padding:14px;text-align:center">
+<b>Installer l’application CESAM Boutique</b><p id="aide" style="margin:6px 0"></p>
+<button id="oui" class="go" style="margin:0" hidden>Installer</button> <button id="non" style="margin-top:8px;background:#fff;color:#14213d">Plus tard</button></div>
+<script>
+(()=>{
+if(matchMedia('(display-mode: standalone)').matches||navigator.standalone)return;
+const box=document.getElementById('inst'),oui=document.getElementById('oui'),aide=document.getElementById('aide');let invite;
+const ios=/iphone|ipad|ipod/i.test(navigator.userAgent);
+box.hidden=false;aide.textContent=ios?'Dans Safari, touchez Partager puis « Sur l’écran d’accueil ».':'Ouvrez le menu de Chrome (⋮) puis « Installer l’application » ou « Ajouter à l’écran d’accueil ».';
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();invite=e;box.hidden=false;oui.hidden=false;aide.textContent='Touchez Installer pour l’ajouter à votre téléphone.'});
+oui.onclick=async()=>{invite.prompt();await invite.userChoice;box.hidden=true};
+document.getElementById('non').onclick=()=>box.hidden=true;
+addEventListener('appinstalled',()=>box.hidden=true);
+})();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
